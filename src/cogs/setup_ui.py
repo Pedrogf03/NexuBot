@@ -74,9 +74,28 @@ class ChannelSelect(discord.ui.Select):
         await interaction.response.send_modal(modal)
 
 class ChannelSelectView(discord.ui.View):
-    def __init__(self, db: Database, channels, lang: str):
+    def __init__(self, db: Database, channels, lang: str, guild_id: int):
         super().__init__()
+        self.db = db
+        self.lang = lang
+        self.guild_id = guild_id
+        # Añadimos el selector de canales
         self.add_item(ChannelSelect(db, channels, lang))
+
+    @discord.ui.button(label="⚙️ Global Settings (Idioma/Timezone)", style=discord.ButtonStyle.secondary, row=1)
+    async def edit_global_settings(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # Permitir rectificación: Volver al menú de configuración global
+        embed = discord.Embed(
+            title=Translator.get(self.lang, 'setup_global_title'),
+            description=Translator.get(self.lang, 'setup_global_desc'),
+            color=discord.Color.gold()
+        )
+        # Lanzamos la vista de GuildSettingsView nuevamente
+        await interaction.response.edit_message(embed=embed, view=GuildSettingsView(self.db, self.lang))
+
+    @discord.ui.button(label="❌ Close / Cerrar", style=discord.ButtonStyle.danger, row=1)
+    async def close_menu(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(content="Menu cerrado.", view=None, embed=None)
 
 # --- Paso 1: Configuración Global ---
 class GuildSettingsView(discord.ui.View):
@@ -196,7 +215,11 @@ class SetupCog(commands.Cog):
             embed.set_footer(text=Translator.get(ui_lang, 'setup_menu_footer'))
             
             text_channels = [c for c in interaction.guild.text_channels]
-            await interaction.response.send_message(embed=embed, view=ChannelSelectView(self.db, text_channels, ui_lang), ephemeral=True)
+            await interaction.response.send_message(
+                embed=embed, 
+                view=ChannelSelectView(self.db, text_channels, ui_lang, interaction.guild_id), 
+                ephemeral=True
+            )
 
 async def setup(bot):
     await bot.add_cog(SetupCog(bot))

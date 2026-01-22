@@ -18,12 +18,32 @@ class NotifierCog(commands.Cog):
         # Cache para evitar notificar dos veces el mismo día
         self.notified_cache = {}
 
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild):
+        """
+        Evento: Cuando el bot es expulsado de un servidor.
+        Acción: Borrar TODOS los datos de ese servidor (Cumplimiento GDPR/Privacidad).
+        """
+        logging.info(f"🗑️ Expulsado del servidor {guild.name} ({guild.id}). Eliminando datos asociados...")
+        await self.db.delete_guild_data(guild.id)
+
     @tasks.loop(minutes=1)
     async def check_schedule(self):
         try:
             configs = await self.db.get_all_active_configs()
             
             for cfg in configs:
+                guild = self.bot.get_guild(cfg['guild_id'])
+                if not guild:
+                    try:
+                        guild = await self.bot.fetch_guild(cfg['guild_id'])
+                    except discord.NotFound:
+                        logging.info(f"Servidor {cfg['guild_id']} no encontrado. Limpiando datos huérfanos.")
+                        await self.db.delete_guild_data(cfg['guild_id'])
+                        continue
+                    except Exception:
+                        continue
+
                 try:
                     await self.process_channel_config(cfg)
                 except Exception as e:
@@ -33,7 +53,6 @@ class NotifierCog(commands.Cog):
             logging.error(f"Error global en scheduler: {e}")
 
     async def process_channel_config(self, cfg):
-        # Determinar la hora actual en la Zona Horaria del SERVIDOR
         try:
             server_tz = pytz.timezone(cfg['timezone'])
         except:
@@ -43,7 +62,6 @@ class NotifierCog(commands.Cog):
         current_time_str = now_in_server.strftime("%H:%M")
         today_date_str = now_in_server.strftime("%Y-%m-%d")
         
-        # Comprobar si coincide con la hora configurada para el reporte
         if current_time_str == cfg['report_time']:
             
             last_run = self.notified_cache.get(cfg['channel_id'])
@@ -51,8 +69,16 @@ class NotifierCog(commands.Cog):
                 return
 
             channel = self.bot.get_channel(cfg['channel_id'])
+            
             if not channel: 
-                return 
+                try:
+                    channel = await self.bot.fetch_channel(cfg['channel_id'])
+                except (discord.NotFound, discord.Forbidden):
+                    logging.warning(f"Canal {cfg['channel_id']} no existe o sin acceso. Borrando configuración.")
+                    await self.db.delete_channel_config(cfg['channel_id'])
+                    return
+                except Exception:
+                    return
 
             logging.info(f"🚀 Iniciando reporte para {channel.name} (Hora servidor: {current_time_str})")
             
@@ -73,20 +99,16 @@ class NotifierCog(commands.Cog):
             return False
 
         # --- Lógica de Origen ---
-        # Como TMDB no da hora, se asume las 00:00 (medianoche) del día de estreno
-        # en el país de origen como el momento "oficial" de disponibilidad.
-        
         origin_tz_str = 'UTC'
         
-        # Heurística simple para asignar zona horaria de origen
         if 'JP' in origin_countries:
-            origin_tz_str = 'Asia/Tokyo'     # JST (UTC+9)
+            origin_tz_str = 'Asia/Tokyo'
         elif 'US' in origin_countries:
-            origin_tz_str = 'America/New_York' # EST/EDT
+            origin_tz_str = 'America/New_York'
         elif 'KR' in origin_countries:
-            origin_tz_str = 'Asia/Seoul'     # KST (UTC+9)
+            origin_tz_str = 'Asia/Seoul'
         elif 'ES' in origin_countries:
-            origin_tz_str = 'Europe/Madrid'  # CET/CEST
+            origin_tz_str = 'Europe/Madrid'
         
         try:
             origin_tz = pytz.timezone(origin_tz_str)
@@ -94,14 +116,8 @@ class NotifierCog(commands.Cog):
             origin_tz = pytz.utc
 
         origin_dt = origin_tz.localize(datetime(ep_date.year, ep_date.month, ep_date.day, 0, 0, 0))
-        
         server_tz_dt = origin_dt.astimezone(server_now_datetime.tzinfo)
         
-        # Si la fecha convertida es IGUAL a la fecha actual del servidor, notificamos.
-        # Ejemplo:
-        # - Anime sale en Japón el día 20 a las 00:00 JST.
-        # - En España (servidor) en ese instante son las 16:00 del día 19.
-        # - Si el servidor está en el día 19, coincidirá y se notificará el 19 (Simulcast).
         return server_tz_dt.date() == server_now_datetime.date()
 
     async def send_daily_report(self, channel, cfg, server_now):
@@ -151,8 +167,11 @@ class NotifierCog(commands.Cog):
         
         try:
             await channel.send(embed=embed)
-        except discord.Forbidden:
-            logging.warning(f"No tengo permiso para enviar mensajes en {channel.name} ({channel.id})")
+        except (discord.Forbidden, discord.NotFound):
+            logging.warning(f"No se pudo enviar mensaje a {channel.name} ({channel.id}). Borrando de DB.")
+            await self.db.delete_channel_config(channel.id)
+        except Exception as e:
+            logging.error(f"Error desconocido enviando mensaje a {channel.id}: {e}")
 
     @check_schedule.before_loop
     async def before_check(self):

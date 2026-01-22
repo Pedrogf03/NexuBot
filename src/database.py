@@ -83,3 +83,18 @@ class Database:
                 WHERE c.guild_id = ?
             """, (guild_id,))
             return await cursor.fetchall()
+        
+    async def delete_channel_config(self, channel_id):
+        """Elimina la configuración de un canal específico."""
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("DELETE FROM channel_configs WHERE channel_id = ?", (channel_id,))
+            await db.commit()
+
+    async def delete_guild_data(self, guild_id):
+        """Elimina TODOS los datos de un servidor (Configuración y Canales)."""
+        async with aiosqlite.connect(self.db_path) as db:
+            # Primero borramos los canales asociados
+            await db.execute("DELETE FROM channel_configs WHERE guild_id = ?", (guild_id,))
+            # Luego la configuración global
+            await db.execute("DELETE FROM guild_settings WHERE guild_id = ?", (guild_id,))
+            await db.commit()
