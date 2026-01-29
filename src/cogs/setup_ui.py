@@ -169,7 +169,12 @@ class GuildSettingsView(discord.ui.View):
         embed.set_footer(text=Translator.get(self.selected_lang, 'setup_menu_footer'))
         
         channels = [c for c in interaction.guild.text_channels]
-        await interaction.response.send_message(embed=embed, view=ChannelSelectView(self.db, channels, self.selected_lang), ephemeral=True)
+        
+        await interaction.response.send_message(
+            embed=embed, 
+            view=ChannelSelectView(self.db, channels, self.selected_lang, interaction.guild.id), 
+            ephemeral=True
+        )
         self.stop()
 
 # --- Comando Principal ---
