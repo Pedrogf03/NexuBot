@@ -20,7 +20,7 @@ async def main():
     except ValueError as e:
         logging.critical(f"Error de Configuración: {e}")
     except Exception as e:
-        logging.critical(f"Error Crítico: {e}")
+        logging.critical(f"Error Crítico: {e}", exc_info=True)
 
 if __name__ == "__main__":
     try:

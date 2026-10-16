@@ -1,14 +1,14 @@
+from typing import Any
+
 class Translator:
     STRINGS = {
         'es-ES': {
-            # --- Notificaciones Diarias ---
             'title': "📅 Cartelera ({date})",
             'found': "Encontrados **{count}** episodios:",
-            'season_ep': "T{season} - E{episode}",
+            'season_ep': "T{season}E{episode}",
             'jp_suffix': " (🇯🇵 JP)",
             'footer': "Datos provistos por TMDB",
             
-            # --- Configuración (Global) ---
             'setup_global_title': "Configuración del Servidor",
             'setup_global_desc': "Antes de configurar los canales, establece las preferencias generales para este servidor.\n\n🌎 **Idioma:** Afecta a los mensajes del bot.\n🕒 **Zona Horaria:** Afecta a cuándo se enviarán los reportes.",
             'setup_placeholder_lang': "Selecciona el Idioma / Select Language",
@@ -17,7 +17,6 @@ class Translator:
             'setup_error_no_tz': "❌ Por favor, selecciona una zona horaria antes de continuar.",
             'setup_saved_global': "✅ Configuración global guardada. Ahora configura los canales.",
 
-            # --- Configuración (Canales) ---
             'setup_menu_title': "⚙️ Gestión de Canales",
             'setup_active_channels': "**Canales Configurados:**\n",
             'setup_no_configs': "ℹ️ No hay canales configurados todavía.",
@@ -26,14 +25,12 @@ class Translator:
             'setup_placeholder_channel': "Selecciona un canal para configurar...",
             'setup_option_desc': "Configurar avisos en este canal",
 
-            # --- Modal del Canal ---
             'modal_title': "Configurar Canal #{name}",
             'modal_list_label': "ID de Lista TMDB (Pública)",
             'modal_list_placeholder': "Ej: 8259746",
             'modal_time_label': "Hora del Reporte (HH:MM)",
             'modal_time_placeholder': "Ej: 15:00 (Hora de tu servidor)",
             
-            # --- Mensajes de Error/Éxito ---
             'error_invalid_time': "❌ Formato de hora inválido. Usa HH:MM (24h).",
             'error_channel_not_found': "❌ El canal seleccionado ya no existe.",
             'success_title': "✅ Canal Configurado",
@@ -41,14 +38,12 @@ class Translator:
             'success_list_id': "Lista TMDB: {list_id}"
         },
         'en-US': {
-            # --- Daily Notifications ---
             'title': "📅 Schedule ({date})",
             'found': "Found **{count}** episodes:",
-            'season_ep': "S{season} - E{episode}",
+            'season_ep': "S{season}E{episode}",
             'jp_suffix': " (🇯🇵 JP)",
             'footer': "Data provided by TMDB",
             
-            # --- Setup (Global) ---
             'setup_global_title': "Server Configuration",
             'setup_global_desc': "Before configuring channels, set the general preferences for this server.\n\n🌎 **Language:** Affects bot messages.\n🕒 **Timezone:** Affects when reports are sent.",
             'setup_placeholder_lang': "Select Language",
@@ -57,7 +52,6 @@ class Translator:
             'setup_error_no_tz': "❌ Please select a timezone before continuing.",
             'setup_saved_global': "✅ Global settings saved. Now configure your channels.",
 
-            # --- Setup (Channels) ---
             'setup_menu_title': "⚙️ Channel Management",
             'setup_active_channels': "**Configured Channels:**\n",
             'setup_no_configs': "ℹ️ No channels configured yet.",
@@ -66,14 +60,12 @@ class Translator:
             'setup_placeholder_channel': "Select a channel to configure...",
             'setup_option_desc': "Configure alerts for this channel",
 
-            # --- Channel Modal ---
             'modal_title': "Configure Channel #{name}",
             'modal_list_label': "TMDB List ID (Public)",
             'modal_list_placeholder': "Ex: 8259746",
             'modal_time_label': "Report Time (HH:MM)",
             'modal_time_placeholder': "Ex: 15:00 (Your server time)",
             
-            # --- Error/Success Messages ---
             'error_invalid_time': "❌ Invalid time format. Use HH:MM (24h).",
             'error_channel_not_found': "❌ The selected channel no longer exists.",
             'success_title': "✅ Channel Configured",
@@ -82,13 +74,11 @@ class Translator:
         }
     }
 
-    @staticmethod
-    def get(iso_code: str, key: str, **kwargs):
-        if iso_code not in Translator.STRINGS:
-            if iso_code.startswith('es'):
-                iso_code = 'es-ES'
-            else:
-                iso_code = 'en-US'
-        
-        text = Translator.STRINGS[iso_code].get(key, key)
-        return text.format(**kwargs)
+    @classmethod
+    def get(cls, iso_code: str, key: str, **kwargs: Any) -> str:
+        target_lang = 'es-ES' if (iso_code or '').startswith('es') else 'en-US'
+        template = cls.STRINGS.get(target_lang, {}).get(key, cls.STRINGS['en-US'].get(key, key))
+        try:
+            return template.format(**kwargs)
+        except KeyError:
+            return template
