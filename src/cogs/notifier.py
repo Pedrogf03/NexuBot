@@ -14,16 +14,10 @@ class NotifierCog(commands.Cog):
         self.db = Database()
         self.tmdb = TMDBService()
         self.check_schedule.start()
-        
-        # Cache para evitar notificar dos veces el mismo día
         self.notified_cache = {}
 
     @commands.Cog.listener()
     async def on_guild_remove(self, guild):
-        """
-        Evento: Cuando el bot es expulsado de un servidor.
-        Acción: Borrar TODOS los datos de ese servidor (Cumplimiento GDPR/Privacidad).
-        """
         logging.info(f"🗑️ Expulsado del servidor {guild.name} ({guild.id}). Eliminando datos asociados...")
         await self.db.delete_guild_data(guild.id)
 
@@ -31,7 +25,7 @@ class NotifierCog(commands.Cog):
     async def check_schedule(self):
         try:
             configs = await self.db.get_all_active_configs()
-            
+
             for cfg in configs:
                 guild = self.bot.get_guild(cfg['guild_id'])
                 if not guild:
@@ -48,7 +42,7 @@ class NotifierCog(commands.Cog):
                     await self.process_channel_config(cfg)
                 except Exception as e:
                     logging.error(f"Error procesando canal {cfg['channel_id']}: {e}")
-                    
+
         except Exception as e:
             logging.error(f"Error global en scheduler: {e}")
 
@@ -57,20 +51,19 @@ class NotifierCog(commands.Cog):
             server_tz = pytz.timezone(cfg['timezone'])
         except:
             server_tz = pytz.utc
-            
+
         now_in_server = datetime.now(server_tz)
         current_time_str = now_in_server.strftime("%H:%M")
         today_date_str = now_in_server.strftime("%Y-%m-%d")
-        
+
         if current_time_str == cfg['report_time']:
-            
             last_run = self.notified_cache.get(cfg['channel_id'])
             if last_run == today_date_str:
                 return
 
             channel = self.bot.get_channel(cfg['channel_id'])
-            
-            if not channel: 
+
+            if not channel:
                 try:
                     channel = await self.bot.fetch_channel(cfg['channel_id'])
                 except (discord.NotFound, discord.Forbidden):
@@ -81,61 +74,68 @@ class NotifierCog(commands.Cog):
                     return
 
             logging.info(f"🚀 Iniciando reporte para {channel.name} (Hora servidor: {current_time_str})")
-            
             await self.send_daily_report(channel, cfg, now_in_server)
-            
             self.notified_cache[cfg['channel_id']] = today_date_str
 
-    def is_airing_today(self, ep_date_str, origin_countries, server_now_datetime):
-        """
-        Determina si un episodio debe notificarse hoy basándose en la fecha de TMDB
-        y la diferencia horaria entre el país de origen y el servidor.
-        """
-        if not ep_date_str: return False
-        
-        try:
-            ep_date = datetime.strptime(ep_date_str, "%Y-%m-%d").date()
-        except ValueError:
+    def is_airing_today(
+        self,
+        ep_datetime_str,
+        origin_timezone,
+        server_now_datetime
+    ):
+        if not ep_datetime_str:
             return False
 
-        # --- Lógica de Origen ---
-        origin_tz_str = 'UTC'
-        
-        if 'JP' in origin_countries:
-            origin_tz_str = 'Asia/Tokyo'
-        elif 'US' in origin_countries:
-            origin_tz_str = 'America/New_York'
-        elif 'KR' in origin_countries:
-            origin_tz_str = 'Asia/Seoul'
-        elif 'ES' in origin_countries:
-            origin_tz_str = 'Europe/Madrid'
-        
         try:
-            origin_tz = pytz.timezone(origin_tz_str)
-        except:
-            origin_tz = pytz.utc
+            # Admite fechas ISO 8601, incluidas las que terminan en Z.
+            episode_dt = datetime.fromisoformat(
+                ep_datetime_str.replace('Z', '+00:00')
+            )
 
-        origin_dt = origin_tz.localize(datetime(ep_date.year, ep_date.month, ep_date.day, 0, 0, 0))
-        server_tz_dt = origin_dt.astimezone(server_now_datetime.tzinfo)
-        
-        return server_tz_dt.date() == server_now_datetime.date()
+            # Si no tiene zona horaria, necesitamos conocer la de origen.
+            if episode_dt.tzinfo is None:
+                if not origin_timezone:
+                    logging.warning(
+                        f"El estreno {ep_datetime_str} no tiene "
+                        "zona horaria de origen."
+                    )
+                    return False
+
+                source_tz = pytz.timezone(origin_timezone)
+                episode_dt = source_tz.localize(episode_dt)
+
+            # Convertir el instante del estreno al país de destino.
+            destination_dt = episode_dt.astimezone(
+                server_now_datetime.tzinfo
+            )
+
+            return (
+                destination_dt.date()
+                == server_now_datetime.date()
+            )
+
+        except (ValueError, TypeError, pytz.UnknownTimeZoneError) as e:
+            logging.warning(
+                f"No se pudo interpretar la fecha de estreno: {e}"
+            )
+            return False
 
     async def send_daily_report(self, channel, cfg, server_now):
-        lang_code = cfg['language']
+        lang_code = cfg.get('language', 'es')
         series_ids = await self.tmdb.get_series_from_list(cfg['tmdb_list_id'])
-        
+
         today_episodes = []
 
         for series_id in series_ids:
             data = await self.tmdb.get_next_episode(series_id, language=lang_code)
-            
-            if not data or not data['air_date']: 
+
+            if not data or not data.get('air_date'):
                 await asyncio.sleep(0.1)
                 continue
 
-            if self.is_airing_today(data['air_date'], data.get('origin_country', []), server_now):
+            if self.is_airing_today(data.get('air_date'), data.get('origin_country', []), server_now):
                 today_episodes.append(data)
-            
+
             await asyncio.sleep(0.1)
 
         if today_episodes:
@@ -148,23 +148,30 @@ class NotifierCog(commands.Cog):
         embed = discord.Embed(title=title_text, description=desc_text, color=0x3498db)
 
         for ep in episodes:
-            series_title = f"📺 {ep['series_name']}"
+            series_name = ep.get('series_name', 'Anime')
+            series_title = f"📺 {series_name}"
             
-            value = Translator.get(lang_code, 'season_ep', 
-                                   season=ep['season_number'], 
-                                   episode=ep['episode_number'])
+            season_num = ep.get('season_number', 0)
+            episode_num = ep.get('episode_number', 0)
 
-            if ep['overview']:
-                overview = (ep['overview'][:90] + '...') if len(ep['overview']) > 90 else ep['overview']
-                value += f"\n*{overview}*"
-            
+            value = Translator.get(lang_code, 'season_ep',
+                                   season=season_num,
+                                   episode=episode_num)
+
+            overview = ep.get('overview', '')
+            if overview:
+                overview_text = (overview[:90] + '...') if len(overview) > 90 else overview
+                value += f"\n*{overview_text}*"
+
             embed.add_field(name=series_title, value=value, inline=False)
 
-        if episodes and episodes[0].get('poster_path'):
-            embed.set_thumbnail(url=f"https://image.tmdb.org/t/p/w500{episodes[0]['poster_path']}")
+        if episodes:
+            poster = episodes[0].get('poster_path')
+            if poster:
+                embed.set_thumbnail(url=f"https://image.tmdb.org/t/p/w500{poster}")
 
         embed.set_footer(text=Translator.get(lang_code, 'footer'))
-        
+
         try:
             await channel.send(embed=embed)
         except (discord.Forbidden, discord.NotFound):
